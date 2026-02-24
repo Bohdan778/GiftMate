@@ -1,0 +1,502 @@
+{% extends 'gifts/base.html' %}
+{% load static %}
+{% block title %}Чат{% endblock %}
+
+{% block extra_css %}
+<link rel="stylesheet" href="{% static 'chat/style.css' %}">
+<link rel="stylesheet" href="https://unpkg.com/@yaireo/tagify/dist/tagify.css" />
+<script src="https://unpkg.com/@yaireo/tagify"></script>
+<link href="https://cdn.jsdelivr.net/npm/emoji-mart@latest/css/emoji-mart.css" rel="stylesheet">
+<style>
+  .min-w-0 { min-width: 0; }
+  .chat-input-wrapper {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .chat-input-row {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .chat-input-field {
+    flex: 1;
+    min-width: 0;
+  }
+  .chat-input-buttons {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+  }
+  .mobile-buttons-row {
+    display: none;
+  }
+  @media (max-width: 576px) {
+    .desktop-only-btn { display: none !important; }
+    .mobile-buttons-row { display: flex; gap: 8px; }
+  }
+</style>
+{% endblock %}
+
+{% block content %}
+<div id="chat-root" class="container py-2 py-sm-3 px-0 px-sm-3">
+  <div class="chat-panel">
+
+    <!-- Enhanced Chat Header -->
+    <div class="chat-header d-flex align-items-center justify-content-between border-bottom p-2 p-sm-3">
+      <div class="d-flex align-items-center flex-grow-1 min-w-0">
+        <a href="{% url 'chat:inbox' %}" class="btn btn-link text-dark p-1 me-2 d-md-none" title="Назад">
+          <i class="fas fa-arrow-left"></i>
+        </a>
+        {% if other and other.profile.avatar %}
+          <a href="{% url 'gifts:view_profile' other.username %}" class="d-block flex-shrink-0">
+            <img src="{{ other.profile.avatar.url }}" width="44" height="44" class="rounded-circle me-2 me-sm-3 chat-avatar">
+          </a>
+        {% else %}
+          <div class="rounded-circle bg-secondary me-2 me-sm-3 flex-shrink-0 d-flex align-items-center justify-content-center text-white" style="width:44px;height:44px;font-size:1.1rem;">
+            {% if other %}{{ other.username|make_list|first|upper }}{% else %}<i class="fas fa-user"></i>{% endif %}
+          </div>
+        {% endif %}
+        <div class="min-w-0">
+          <div class="fw-bold text-truncate">
+            {% if other %}
+              <a href="{% url 'gifts:view_profile' other.username %}" class="text-decoration-none text-dark">
+                {{ other.profile.display_name|default:other.username }}
+              </a>
+            {% else %}
+              Розмова {{ conversation.id }}
+            {% endif %}
+          </div>
+          {% if other.profile.location %}
+            <div class="text-muted small text-truncate"><i class="fas fa-map-marker-alt me-1"></i>{{ other.profile.location }}</div>
+          {% endif %}
+        </div>
+      </div>
+      <div class="chat-actions flex-shrink-0 ms-2">
+        <button class="btn btn-light btn-sm me-1 me-sm-2 d-none d-sm-inline-block" title="Пошук у повідомленнях">
+          <i class="fas fa-search"></i>
+        </button>
+        <div class="dropdown d-inline-block">
+          <button class="btn btn-light btn-sm" data-bs-toggle="dropdown">
+            <i class="fas fa-ellipsis-v"></i>
+          </button>
+          <ul class="dropdown-menu dropdown-menu-end">
+            <li><a class="dropdown-item" href="{% url 'gifts:view_profile' other.username %}">
+              <i class="fas fa-user me-2"></i>Переглянути профіль
+            </a></li>
+            <li class="d-sm-none"><a class="dropdown-item" href="#">
+              <i class="fas fa-search me-2"></i>Пошук
+            </a></li>
+            <li><a class="dropdown-item" href="#">
+              <i class="fas fa-ban me-2"></i>Заблокувати
+            </a></li>
+            <li><hr class="dropdown-divider"></li>
+            <li><a class="dropdown-item text-danger" href="#">
+              <i class="fas fa-trash-alt me-2"></i>Видалити розмову
+            </a></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Messages Area -->
+    <div id="messages" class="chat-messages">
+      {% for m in chat_messages %}
+        <div class="message-wrapper {% if m.sender == request.user %}me{% else %}them{% endif %}" data-message-id="{{ m.id }}">
+          <div class="bubble">
+            <div class="meta">
+              <span class="username">{% if m.sender == request.user %}Ви{% else %}{{ m.sender.username }}{% endif %}</span>
+              <span class="time">{{ m.created_at|date:"H:i" }}</span>
+            </div>
+            {% if m.text %}
+              <div class="text">{{ m.text }}</div>
+            {% endif %}
+            {% if m.photo %}
+              <div class="photo-container">
+                <img src="{{ m.photo.url }}" alt="" class="chat-photo">
+              </div>
+            {% endif %}
+            {% if m.forwarded_gift %}
+              <div class="forwarded">
+                {% if m.forwarded_gift.image %}
+                  <img src="{{ m.forwarded_gift.image.url }}" class="gift-thumb" alt="">
+                {% endif %}
+                <div>
+                  <div class="fw-bold">{{ m.forwarded_gift.title }}</div>
+                  <a href="{% url 'gifts:gift_detail' m.forwarded_gift.id %}">Переглянути</a>
+                </div>
+              </div>
+            {% endif %}
+          </div>
+        </div>
+      {% empty %}
+        <div class="text-center text-muted p-3">Почніть розмову — напишіть повідомлення нижче.</div>
+      {% endfor %}
+    </div>
+
+    <!-- Mobile-Optimized Input Area -->
+    <div class="chat-input border-top bg-white p-2 p-sm-3">
+      <form id="msg-form" enctype="multipart/form-data">
+        <div class="chat-input-wrapper">
+          <div id="photo-preview"></div>
+          <div class="chat-input-row">
+            <input type="file" id="photo-input" style="display: none;" accept="image/*">
+            <button type="button" class="btn btn-light" onclick="document.getElementById('photo-input').click();" title="Додати фото">
+              <i class="fas fa-image"></i>
+            </button>
+            <input id="message-input" name="text" class="form-control chat-input-field" 
+                   placeholder="Повідомлення..." autocomplete="off">
+            <div class="chat-input-buttons">
+              <button type="button" class="btn btn-light desktop-only-btn" id="emoji-button" title="Додати емодзі">
+                <i class="far fa-smile"></i>
+              </button>
+              <button type="button" class="btn btn-light desktop-only-btn" id="ai-helper-btn" title="AI помічник">
+                <i class="fas fa-magic"></i>
+              </button>
+              <a href="{% url 'chat:forward_saved' conversation.id %}" 
+                 class="btn btn-light desktop-only-btn" title="Поділитися подарунком">
+                <i class="fas fa-gift"></i>
+              </a>
+              <button class="btn btn-primary" type="submit" title="Надіслати">
+                <i class="fas fa-paper-plane"></i>
+                <span class="d-none d-md-inline ms-1">Надіслати</span>
+              </button>
+            </div>
+          </div>
+          <div class="mobile-buttons-row">
+            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill" id="emoji-button-mobile" title="Емодзі">
+              <i class="far fa-smile me-1"></i>Емодзі
+            </button>
+            <button type="button" class="btn btn-outline-secondary btn-sm flex-fill" id="ai-helper-mobile" title="AI">
+              <i class="fas fa-magic me-1"></i>AI Помічник
+            </button>
+            <a href="{% url 'chat:forward_saved' conversation.id %}" 
+               class="btn btn-outline-secondary btn-sm flex-fill" title="Подарунок">
+              <i class="fas fa-gift me-1"></i>Подарунок
+            </a>
+          </div>
+        </div>
+      </form>
+    </div>
+
+    <!-- Notification Sound -->
+    <audio id="notification-sound" preload="auto">
+      <source src="{% static 'chat/notification.mp3' %}" type="audio/mpeg">
+    </audio>
+  </div>
+</div>
+
+<script>
+  const CHAT_ROOM_NAME = "{{ conversation.id }}";
+  const CURRENT_USERNAME = "{{ request.user.username|escapejs }}";
+</script>
+<script src="{% static 'chat/chat.js' %}"></script>
+
+<!-- AI Helper Modal -->
+<div class="modal fade" id="aiHelperModal" tabindex="-1">
+  <div class="modal-dialog modal-dialog-centered">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title"><i class="fas fa-magic me-2"></i>AI Помічник</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <ul class="nav nav-tabs mb-3" role="tablist">
+          <li class="nav-item" role="presentation">
+            <button class="nav-link active" id="tab-recommend" data-bs-toggle="tab" data-bs-target="#content-recommend">
+              Рекомендація
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link" id="tab-ideas" data-bs-toggle="tab" data-bs-target="#content-ideas">
+              Ідеї
+            </button>
+          </li>
+          <li class="nav-item" role="presentation">
+            <button class="nav-link" id="tab-occasion" data-bs-toggle="tab" data-bs-target="#content-occasion">
+              До нагоди
+            </button>
+          </li>
+        </ul>
+
+        <div class="tab-content">
+          <!-- Recommendation Tab -->
+          <div class="tab-pane fade show active" id="content-recommend" role="tabpanel">
+            <div class="mb-3">
+              <label class="form-label">Нагода</label>
+              <input type="text" class="form-control" id="ai-occasion" placeholder="Наприклад: день народження, свідання">
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Бюджет (грн)</label>
+              <input type="number" class="form-control" id="ai-budget" placeholder="Наприклад: 500">
+            </div>
+            <button class="btn btn-primary w-100" onclick="getAIRecommendation()">
+              <span id="btn-recommend-text">Отримати рекомендацію</span>
+              <span id="btn-recommend-loader" style="display:none;">
+                <span class="spinner-border spinner-border-sm me-2"></span>Завантаження...
+              </span>
+            </button>
+            <div id="ai-recommendation" class="mt-3"></div>
+          </div>
+
+          <!-- Ideas Tab -->
+          <div class="tab-pane fade" id="content-ideas" role="tabpanel">
+            <div class="mb-3">
+              <label class="form-label">Інтереси (розділені комами)</label>
+              <textarea class="form-control" id="ai-interests" placeholder="Наприклад: спорт, музика, живопис" rows="3"></textarea>
+            </div>
+            <div class="mb-3">
+              <label class="form-label">Кількість ідей</label>
+              <input type="number" class="form-control" id="ai-count" value="3" min="1" max="10">
+            </div>
+            <button class="btn btn-primary w-100" onclick="getAIIdeas()">
+              <span id="btn-ideas-text">Отримати ідеї</span>
+              <span id="btn-ideas-loader" style="display:none;">
+                <span class="spinner-border spinner-border-sm me-2"></span>Завантаження...
+              </span>
+            </button>
+            <div id="ai-ideas" class="mt-3"></div>
+          </div>
+
+          <!-- Occasion Tab -->
+          <div class="tab-pane fade" id="content-occasion" role="tabpanel">
+            <div class="mb-3">
+              <label class="form-label">Нагода</label>
+              <select class="form-select" id="ai-occ-select">
+                <option value="">Виберіть нагоду...</option>
+                <option value="день народження">День народження</option>
+                <option value="8 березня">8 березня</option>
+                <option value="Новий рік">Новий рік</option>
+                <option value="річниця">Річниця</option>
+                <option value="весілля">Весілля</option>
+                <option value="День святого Валентина">День святого Валентина</option>
+                <option value="інша">Інша...</option>
+              </select>
+              <input type="text" class="form-control mt-2" id="ai-occ-custom" placeholder="Опишіть нагоду" style="display:none;">
+            </div>
+            <div class="row">
+              <div class="col-6">
+                <label class="form-label">Мін. бюджет</label>
+                <input type="number" class="form-control" id="ai-budget-min" placeholder="Від">
+              </div>
+              <div class="col-6">
+                <label class="form-label">Макс. бюджет</label>
+                <input type="number" class="form-control" id="ai-budget-max" placeholder="До">
+              </div>
+            </div>
+            <button class="btn btn-primary w-100 mt-3" onclick="getAIOccasion()">
+              <span id="btn-occasion-text">Отримати пропозиції</span>
+              <span id="btn-occasion-loader" style="display:none;">
+                <span class="spinner-border spinner-border-sm me-2"></span>Завантаження...
+              </span>
+            </button>
+            <div id="ai-occasion-result" class="mt-3"></div>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Закрити</button>
+        <button type="button" class="btn btn-success" onclick="insertAITextToChat()" id="btn-insert">
+          <i class="fas fa-share me-2"></i>Поділитись в чаті
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  // AI Helper modal button
+  const aiBtn = document.getElementById('ai-helper-btn');
+  const aiBtnMobile = document.getElementById('ai-helper-mobile');
+  const aiModal = new bootstrap.Modal(document.getElementById('aiHelperModal'));
+  
+  if (aiBtn) aiBtn.addEventListener('click', () => aiModal.show());
+  if (aiBtnMobile) aiBtnMobile.addEventListener('click', () => aiModal.show());
+  
+  // Handle custom occasion input
+  const occSelect = document.getElementById('ai-occ-select');
+  const occCustom = document.getElementById('ai-occ-custom');
+  if (occSelect) {
+    occSelect.addEventListener('change', function() {
+      occCustom.style.display = this.value === 'інша' ? 'block' : 'none';
+    });
+  }
+});
+
+let aiCurrentResult = ''; // Store AI result for sharing
+
+async function getAIRecommendation() {
+  const occasion = document.getElementById('ai-occasion').value;
+  const budget = document.getElementById('ai-budget').value;
+  const resultDiv = document.getElementById('ai-recommendation');
+  const btn = document.getElementById('btn-recommend-text');
+  const loader = document.getElementById('btn-recommend-loader');
+  
+  if (!occasion) {
+    alert('Будь ласка, вкажіть нагоду');
+    return;
+  }
+  
+  btn.style.display = 'none';
+  loader.style.display = 'inline';
+  
+  try {
+    const response = await fetch('/chat/ai/recommendation/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCookie('csrftoken')
+      },
+      body: JSON.stringify({ occasion, budget })
+    });
+    
+    const data = await response.json();
+    
+    if (data.success) {
+      aiCurrentResult = data.recommendation;
+      resultDiv.innerHTML = `<div class="alert alert-info"><strong>💡 Рекомендація:</strong><br>${data.recommendation}</div>`;
+    } else {
+      resultDiv.innerHTML = `<div class="alert alert-danger">Помилка: ${data.error}</div>`;
+    }
+  } catch (error) {
+    resultDiv.innerHTML = `<div class="alert alert-danger">Помилка запиту: ${error}</div>`;
+  } finally {
+    btn.style.display = 'inline';
+    loader.style.display = 'none';
+  }
+}
+
+async function getAIIdeas() {
+  const interests = document.getElementById('ai-interests').value.split(',').map(i => i.trim());
+  const count = document.getElementById('ai-count').value;
+  const resultDiv = document.getElementById('ai-ideas');
+  const btn = document.getElementById('btn-ideas-text');
+  const loader = document.getElementById('btn-ideas-loader');
+  
+  if (!interests || interests[0] === '') {
+    alert('Будь ласка, вкажіть інтереси');
+    return;
+  }
+  
+  btn.style.display = 'none';
+  loader.style.display = 'inline';
+  
+  try {
+    const response = await fetch('/chat/ai/ideas/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCookie('csrftoken')
+      },
+      body: JSON.stringify({ interests, count })
+    });
+    
+    const data = await response.json();
+    
+    if (data.success) {
+      aiCurrentResult = data.ideas;
+      resultDiv.innerHTML = `<div class="alert alert-info"><strong>💡 Ідеї:</strong><br><pre style="white-space: pre-wrap;">${data.ideas}</pre></div>`;
+    } else {
+      resultDiv.innerHTML = `<div class="alert alert-danger">Помилка: ${data.error}</div>`;
+    }
+  } catch (error) {
+    resultDiv.innerHTML = `<div class="alert alert-danger">Помилка запиту: ${error}</div>`;
+  } finally {
+    btn.style.display = 'inline';
+    loader.style.display = 'none';
+  }
+}
+
+async function getAIOccasion() {
+  const select = document.getElementById('ai-occ-select').value;
+  const custom = document.getElementById('ai-occ-custom').value;
+  const occasion = select === 'інша' ? custom : select;
+  const budgetMin = document.getElementById('ai-budget-min').value;
+  const budgetMax = document.getElementById('ai-budget-max').value;
+  const resultDiv = document.getElementById('ai-occasion-result');
+  const btn = document.getElementById('btn-occasion-text');
+  const loader = document.getElementById('btn-occasion-loader');
+  
+  if (!occasion) {
+    alert('Будь ласка, виберіть або опишіть нагоду');
+    return;
+  }
+  
+  btn.style.display = 'none';
+  loader.style.display = 'inline';
+  
+  try {
+    const response = await fetch('/chat/ai/suggest/', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRFToken': getCookie('csrftoken')
+      },
+      body: JSON.stringify({ occasion, budget_min: budgetMin, budget_max: budgetMax })
+    });
+    
+    const data = await response.json();
+    
+    if (data.success) {
+      aiCurrentResult = data.suggestion;
+      resultDiv.innerHTML = `<div class="alert alert-info"><strong>🎁 Пропозиції:</strong><br><pre style="white-space: pre-wrap;">${data.suggestion}</pre></div>`;
+    } else {
+      resultDiv.innerHTML = `<div class="alert alert-danger">Помилка: ${data.error}</div>`;
+    }
+  } catch (error) {
+    resultDiv.innerHTML = `<div class="alert alert-danger">Помилка запиту: ${error}</div>`;
+  } finally {
+    btn.style.display = 'inline';
+    loader.style.display = 'none';
+  }
+}
+
+function insertAITextToChat() {
+  if (!aiCurrentResult) {
+    alert('Спочатку отримайте результат від AI');
+    return;
+  }
+  
+  const messageInput = document.getElementById('message-input');
+  messageInput.value = aiCurrentResult.substring(0, 1000); // Limit to 1000 chars
+  messageInput.focus();
+  
+  const modal = bootstrap.Modal.getInstance(document.getElementById('aiHelperModal'));
+  modal.hide();
+}
+
+function getCookie(name) {
+  let cookieValue = null;
+  if (document.cookie && document.cookie !== '') {
+    const cookies = document.cookie.split(';');
+    for (let i = 0; i < cookies.length; i++) {
+      const cookie = cookies[i].trim();
+      if (cookie.substring(0, name.length + 1) === (name + '=')) {
+        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+        break;
+      }
+    }
+  }
+  return cookieValue;
+}
+</script>
+
+<script>
+document.addEventListener('DOMContentLoaded', function() {
+  const emojiBtn = document.getElementById('emoji-button');
+  const emojiBtnMobile = document.getElementById('emoji-button-mobile');
+  
+  function handleEmojiClick(e) {
+    e.preventDefault();
+    const input = document.getElementById('message-input');
+    if (input) {
+      input.focus();
+    }
+  }
+  
+  if (emojiBtn) emojiBtn.addEventListener('click', handleEmojiClick);
+  if (emojiBtnMobile) emojiBtnMobile.addEventListener('click', handleEmojiClick);
+});
+</script>
+{% endblock %}
